@@ -1,0 +1,346 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>HAND VR</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#070b14">
+<style>
+:root{--ink:#070b14;--glass:rgba(12,20,38,.62);--line:rgba(130,200,255,.22);--cy:#5fe3ff;--ro:#ff5c9d;--li:#b7ff5c;--tx:#eaf3ff;--mu:#8fa6c4}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent;user-select:none;-webkit-user-select:none}
+html,body{margin:0;height:100%;background:var(--ink);color:var(--tx);font-family:-apple-system,"SF Pro Display","Segoe UI",Roboto,system-ui,sans-serif;overflow:hidden;touch-action:none}
+#cam{position:fixed;inset:0;width:100%;height:100%;object-fit:cover;background:#000}
+#gl{position:fixed;inset:0;width:100%;height:100%;display:block}
+.ui{position:fixed;left:0;right:0;z-index:5;padding:0 12px;display:flex;gap:8px;flex-wrap:wrap;pointer-events:none}
+#top{top:0;padding-top:calc(env(safe-area-inset-top,0px) + 10px)}
+#bot{bottom:0;padding-bottom:calc(env(safe-area-inset-bottom,0px) + 12px);justify-content:center}
+.chip{pointer-events:auto;display:flex;align-items:center;gap:7px;padding:7px 11px;border-radius:14px;background:var(--glass);border:1px solid var(--line);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);font-size:13px;color:var(--mu)}
+.chip i{width:9px;height:9px;border-radius:50%;background:#3a4a63;transition:.2s}
+.chip.on{color:var(--tx)}.chip.on i{background:var(--cy);box-shadow:0 0 10px var(--cy)}
+#h2.on i{background:var(--ro);box-shadow:0 0 10px var(--ro)}
+.chip.pin i{background:var(--li)!important;box-shadow:0 0 12px var(--li)!important}
+.chip.ok i{background:var(--li);box-shadow:0 0 10px var(--li)}
+.btn{pointer-events:auto;border:1px solid var(--line);background:var(--glass);color:var(--tx);padding:13px 16px;border-radius:16px;font-size:14px;font-weight:600;backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);cursor:pointer}
+.btn:active{transform:scale(.96)}
+.btn.main{background:linear-gradient(135deg,#2bb8ff,#6b6bff);border:0;font-size:17px;padding:16px 26px}
+#start,#sheet{position:fixed;inset:0;z-index:10;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;padding:28px;text-align:center;background:radial-gradient(120% 90% at 50% 0%,#12254a 0%,#070b14 70%)}
+#start h1{margin:0;font-size:46px;letter-spacing:.14em;font-weight:800}
+#start h1 span{color:var(--cy)}
+#start p{margin:0;max-width:330px;line-height:1.5;color:var(--mu);font-size:15px}
+#err{color:#ff8a8a;max-width:330px;font-size:14px;line-height:1.45;min-height:20px}
+#sheet{background:rgba(5,9,18,.88);display:none;gap:14px}
+#sheet .box{width:min(360px,100%);background:var(--glass);border:1px solid var(--line);border-radius:20px;padding:18px;display:flex;flex-direction:column;gap:14px;text-align:left}
+#sheet label{display:flex;justify-content:space-between;align-items:center;font-size:15px;gap:10px}
+select{background:#0d172c;color:var(--tx);border:1px solid var(--line);border-radius:10px;padding:9px;font-size:15px}
+#cal{position:fixed;z-index:6;left:50%;top:38%;transform:translate(-50%,-50%);text-align:center;display:none;pointer-events:none;padding:16px 20px;background:var(--glass);border:1px solid var(--cy);border-radius:20px;backdrop-filter:blur(14px);max-width:80%}
+#cal b{display:block;font-size:44px;color:var(--cy)}
+#toast{position:fixed;z-index:7;left:50%;bottom:calc(env(safe-area-inset-bottom,0px) + 80px);transform:translateX(-50%);padding:10px 16px;border-radius:14px;background:var(--glass);border:1px solid var(--line);font-size:14px;opacity:0;transition:.25s;pointer-events:none;white-space:nowrap;max-width:92%}
+#toast.s{opacity:1}
+</style>
+</head>
+<body>
+<video id="cam" playsinline muted autoplay></video>
+<canvas id="gl"></canvas>
+
+<div id="top" class="ui">
+  <div class="chip" id="camChip"><i></i><span id="camTxt">Камера выключена</span></div>
+  <div class="chip" id="h1"><i></i>Рука 1</div>
+  <div class="chip" id="h2"><i></i>Рука 2</div>
+  <div class="chip" id="fps">0 FPS</div>
+</div>
+<div id="bot" class="ui">
+  <button class="btn" id="bCal">Калибровка</button>
+  <button class="btn" id="bRst">Перезапуск</button>
+  <button class="btn" id="bSet">Настройки</button>
+  <button class="btn" id="bFs">Во весь экран</button>
+</div>
+<div id="cal"><span id="calTxt">Раскройте обе ладони на расстоянии вытянутой руки</span><b id="calN">3</b></div>
+<div id="toast"></div>
+
+<div id="sheet">
+  <div class="box">
+    <label>Качество графики
+      <select id="qSel"><option value="low">Низкое</option><option value="med" selected>Среднее</option><option value="high">Высокое</option></select>
+    </label>
+    <label>Виртуальные руки <input type="checkbox" id="skCb" checked></label>
+    <button class="btn" id="bCamRe">Перезапустить заднюю камеру</button>
+    <button class="btn main" id="bClose" style="font-size:15px;padding:13px">Готово</button>
+  </div>
+</div>
+
+<div id="start">
+  <h1>HAND<span>VR</span></h1>
+  <p>Направьте заднюю камеру на свои руки. Сведите большой и указательный пальцы, чтобы взять предмет, и разожмите, чтобы бросить.</p>
+  <button class="btn main" id="bGo">Запустить заднюю камеру</button>
+  <div id="err"></div>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/cannon.js/0.6.2/cannon.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands@0.4.1675469240/hands.js" crossorigin="anonymous"></script>
+<script>
+"use strict";
+const $=id=>document.getElementById(id);
+const video=$("cam");
+const QUAL={low:{pr:1,sh:0,mc:0},med:{pr:1.5,sh:1024,mc:1},high:{pr:2,sh:2048,mc:1}};
+const CONN=[[0,1],[1,2],[2,3],[3,4],[0,5],[5,6],[6,7],[7,8],[5,9],[9,10],[10,11],[11,12],[9,13],[13,14],[14,15],[15,16],[13,17],[17,18],[18,19],[19,20],[0,17]];
+const TIPS=[4,8,12,16,20];
+let renderer,scene,camera,light,world,hands,stream,running=false;
+let objs=[],roomParts=[],bodiesStatic=[],room={};
+let quality="med",showSkel=true,refPalm=.16,REFD=.9,cal=null,frames=0,lastFps=performance.now();
+const FOV=65,tanH=Math.tan(FOV*Math.PI/360);
+const slots=[0,1].map(i=>({i,raw:null,t:0,wx:0,wy:0,pal:0,p:[],init:false,pinch:false,held:null,hist:[],vis:false,pp:new THREE.Vector3(),color:i?0xff5c9d:0x5fe3ff}));
+
+function toast(m){const t=$("toast");t.textContent=m;t.classList.add("s");clearTimeout(toast.k);toast.k=setTimeout(()=>t.classList.remove("s"),2200)}
+function showErr(m){$("start").style.display="flex";$("err").textContent=m;setCam("Задняя камера недоступна",false)}
+function setCam(t,ok){$("camTxt").textContent=t;$("camChip").className="chip"+(ok?" ok":"")}
+
+/* ---------- 3D ---------- */
+function initThree(){
+  renderer=new THREE.WebGLRenderer({canvas:$("gl"),alpha:true,antialias:true});
+  renderer.setClearColor(0x000000,0);
+  scene=new THREE.Scene();
+  camera=new THREE.PerspectiveCamera(FOV,innerWidth/innerHeight,.05,20);
+  scene.add(new THREE.HemisphereLight(0xcfe8ff,0x203050,.9));
+  light=new THREE.DirectionalLight(0xffffff,.9);
+  light.position.set(.5,1.5,.5);light.target.position.set(0,-.5,-1);
+  light.shadow.camera.left=-1.2;light.shadow.camera.right=1.2;light.shadow.camera.top=1.2;light.shadow.camera.bottom=-1.2;light.shadow.camera.far=6;
+  scene.add(light,light.target);
+  world=new CANNON.World();world.gravity.set(0,-9.8,0);world.solver.iterations=12;
+  const mat=new CANNON.Material("m");world.defaultMaterial=mat;
+  world.defaultContactMaterial=new CANNON.ContactMaterial(mat,mat,{friction:.4,restitution:.38});
+  slots.forEach(h=>{
+    h.group=new THREE.Group();h.group.visible=false;scene.add(h.group);
+    const m=new THREE.MeshStandardMaterial({color:h.color,emissive:h.color,emissiveIntensity:.45,transparent:true,opacity:.88,roughness:.35});
+    h.joints=[];h.bones=[];
+    for(let i=0;i<21;i++){const s=new THREE.Mesh(new THREE.SphereGeometry(TIPS.includes(i)?.011:.008,12,10),m);h.group.add(s);h.joints.push(s);h.p.push(new THREE.Vector3())}
+    CONN.forEach(()=>{const b=new THREE.Mesh(new THREE.CylinderGeometry(1,1,1,8),m);h.group.add(b);h.bones.push(b)});
+    h.glow=new THREE.Mesh(new THREE.SphereGeometry(.022,16,12),new THREE.MeshBasicMaterial({color:0xb7ff5c,transparent:true,opacity:.8}));
+    h.glow.visible=false;scene.add(h.glow);
+  });
+  applyQuality();buildRoom();
+}
+function applyQuality(){
+  const q=QUAL[quality];
+  renderer.setPixelRatio(Math.min(devicePixelRatio||1,q.pr));
+  renderer.setSize(innerWidth,innerHeight,false);
+  renderer.shadowMap.enabled=!!q.sh;renderer.shadowMap.type=THREE.PCFSoftShadowMap;
+  light.castShadow=!!q.sh;
+  if(q.sh){light.shadow.mapSize.set(q.sh,q.sh);if(light.shadow.map){light.shadow.map.dispose();light.shadow.map=null}}
+  scene.traverse(o=>{if(o.material)o.material.needsUpdate=true});
+  if(hands)hands.setOptions({modelComplexity:q.mc});
+}
+function addStatic(hx,hy,hz,x,y,z){const b=new CANNON.Body({mass:0});b.addShape(new CANNON.Box(new CANNON.Vec3(hx,hy,hz)));b.position.set(x,y,z);world.addBody(b);bodiesStatic.push(b)}
+function buildRoom(){
+  roomParts.forEach(o=>scene.remove(o));roomParts=[];
+  bodiesStatic.forEach(b=>world.remove(b));bodiesStatic=[];
+  objs.forEach(o=>{scene.remove(o.mesh);world.remove(o.body)});objs=[];
+  const zF=-.5,zB=-1.5,zM=(zF+zB)/2,D=zF-zB;
+  const hh=Math.tan(FOV*Math.PI/360)*1.0*.95,hw=Math.min(hh*camera.aspect,1.2);
+  room={hw,hh,zF,zB,zM,floor:-hh};
+  const t=.3;
+  addStatic(hw+t,t,D/2+t,0,-hh-t,zM);addStatic(hw+t,t,D/2+t,0,hh+t,zM);
+  addStatic(t,hh+t,D/2+t,-hw-t,0,zM);addStatic(t,hh+t,D/2+t,hw+t,0,zM);
+  addStatic(hw+t,hh+t,t,0,0,zB-t);addStatic(hw+t,hh+t,t,0,0,zF+t);
+  const box=new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.BoxGeometry(2*hw,2*hh,D)),new THREE.LineBasicMaterial({color:0x5fe3ff,transparent:true,opacity:.55}));
+  box.position.set(0,0,zM);
+  const grid=new THREE.GridHelper(2,10,0x5fe3ff,0x2b6fa8);grid.scale.set(hw,1,D/2);grid.position.set(0,-hh+.002,zM);
+  grid.material.transparent=true;grid.material.opacity=.45;
+  const back=new THREE.Mesh(new THREE.PlaneGeometry(2*hw,2*hh),new THREE.MeshBasicMaterial({color:0x0a2a50,transparent:true,opacity:.28}));
+  back.position.set(0,0,zB);
+  const shadow=new THREE.Mesh(new THREE.PlaneGeometry(2*hw,D),new THREE.ShadowMaterial({opacity:.4}));
+  shadow.rotation.x=-Math.PI/2;shadow.position.set(0,-hh+.003,zM);shadow.receiveShadow=true;
+  const th=.1,tw=Math.min(hw*1.1,.32);
+  addStatic(tw,th/2,.22,0,-hh+th/2,zM);
+  const table=new THREE.Mesh(new THREE.BoxGeometry(tw*2,th,.44),new THREE.MeshStandardMaterial({color:0x1b2c4a,roughness:.5,metalness:.3,emissive:0x0a1a33}));
+  table.position.set(0,-hh+th/2,zM);table.receiveShadow=table.castShadow=true;
+  roomParts.push(box,grid,back,shadow,table);scene.add(box,grid,back,shadow,table);
+  const cols=[0xff5c9d,0x5fe3ff,0xffc24d,0xb7ff5c,0x9b7bff,0xff7a4d];
+  const specs=[["b",.07],["s",.06],["b",.055],["s",.045],["b",.08],["s",.07]];
+  specs.forEach((s,i)=>{
+    const r=s[1],c=cols[i],mat=new THREE.MeshStandardMaterial({color:c,roughness:.3,metalness:.15,emissive:c,emissiveIntensity:.12});
+    let g,sh;
+    if(s[0]=="b"){g=new THREE.BoxGeometry(r*2,r*2,r*2);sh=new CANNON.Box(new CANNON.Vec3(r,r,r))}
+    else{g=new THREE.SphereGeometry(r,24,18);sh=new CANNON.Sphere(r)}
+    const mesh=new THREE.Mesh(g,mat);mesh.castShadow=mesh.receiveShadow=true;scene.add(mesh);
+    const body=new CANNON.Body({mass:r*r*r*900,linearDamping:.05,angularDamping:.25});body.addShape(sh);
+    body.position.set((i-2.5)*Math.min(.12,hw*.35),-hh+.4+i*.12,zM+(i%2?.06:-.06));
+    body.quaternion.setFromEuler(Math.random(),Math.random(),Math.random());
+    world.addBody(body);
+    objs.push({mesh,body,r:r*(s[0]=="b"?1.5:1),held:null,base:c});
+  });
+}
+
+/* ---------- hands ---------- */
+function proj(u,v,d){
+  const vw=video.videoWidth,vh=video.videoHeight,W=innerWidth,H=innerHeight,sc=Math.max(W/vw,H/vh);
+  const sx=u*vw*sc-(vw*sc-W)/2,sy=v*vh*sc-(vh*sc-H)/2;
+  return new THREE.Vector3((sx/W*2-1)*d*tanH*camera.aspect,-(sy/H*2-1)*d*tanH,-d);
+}
+function onResults(res){
+  const L=res.multiHandLandmarks||[],now=performance.now(),used=[false,false];
+  L.slice(0,2).forEach(lm=>{
+    let s=-1,best=1e9;
+    slots.forEach((h,i)=>{if(used[i])return;const d=(h.raw&&now-h.t<600)?Math.hypot(h.wx-lm[0].x,h.wy-lm[0].y):.5;if(d<best){best=d;s=i}});
+    if(s<0)return;used[s]=true;const h=slots[s];h.raw=lm;h.t=now;h.wx=lm[0].x;h.wy=lm[0].y;
+  });
+}
+function px(a,b){const vw=video.videoWidth,vh=video.videoHeight;return Math.hypot((a.x-b.x)*vw,(a.y-b.y)*vh)/vh}
+function release(h,throwIt){
+  const o=h.held;h.held=null;if(!o)return;o.held=null;
+  if(throwIt&&h.hist.length>2){
+    const a=h.hist[0],b=h.hist[h.hist.length-1],dt=(b.t-a.t)/1000;
+    if(dt>.02){const v=b.p.clone().sub(a.p).multiplyScalar(1/dt);if(v.length()>7)v.setLength(7);o.body.velocity.set(v.x,v.y,v.z)}
+  }
+  o.body.wakeUp();
+}
+function updateHand(h,now){
+  const active=h.raw&&now-h.t<300;
+  h.group.visible=active&&showSkel;
+  if(!active){if(h.vis){release(h,false);h.pinch=false;h.glow.visible=false;h.init=false}h.vis=false;return}
+  h.vis=true;const lm=h.raw;
+  const ps=px(lm[0],lm[9]);h.pal=h.pal?h.pal*.7+ps*.3:ps;
+  if(cal)cal.s.push(h.pal);
+  const depth=Math.min(1.45,Math.max(.45,REFD*refPalm/h.pal));
+  const vw=video.videoWidth,vh=video.videoHeight,sc=Math.max(innerWidth/vw,innerHeight/vh);
+  const kz=vw*sc/innerHeight*2*depth*tanH;
+  for(let i=0;i<21;i++){
+    const d=Math.max(.2,depth+lm[i].z*kz),t=proj(lm[i].x,lm[i].y,d);
+    if(!h.init)h.p[i].copy(t);else h.p[i].lerp(t,.6);
+    h.joints[i].position.copy(h.p[i]);
+  }
+  h.init=true;
+  CONN.forEach((c,k)=>{
+    const a=h.p[c[0]],b=h.p[c[1]],bone=h.bones[k],dir=b.clone().sub(a),len=dir.length();
+    bone.position.copy(a).addScaledVector(dir,.5);bone.scale.set(.0055,len||.001,.0055);
+    if(len>1e-5)bone.quaternion.setFromUnitVectors(new THREE.Vector3(0,1,0),dir.normalize());
+  });
+  const ratio=px(lm[4],lm[8])/Math.max(h.pal,.01);
+  h.pp.copy(h.p[4]).add(h.p[8]).multiplyScalar(.5);
+  h.hist.push({t:now,p:h.pp.clone()});while(h.hist.length&&now-h.hist[0].t>130)h.hist.shift();
+  let hover=null,bd=1e9;
+  objs.forEach(o=>{const d=o.mesh.position.distanceTo(h.pp);if(d<o.r+.07&&d<bd){bd=d;hover=o}});
+  if(!h.pinch&&ratio<.3){h.pinch=true;if(hover&&!hover.held){h.held=hover;hover.held=h;hover.body.wakeUp()}}
+  else if(h.pinch&&ratio>.5){h.pinch=false;release(h,true)}
+  h.glow.visible=ratio<.7;h.glow.position.copy(h.pp);
+  h.glow.material.color.setHex(h.pinch?0xb7ff5c:(hover?0xffffff:h.color));
+  h.glow.scale.setScalar(h.pinch?1.25:1);
+  h.hover=hover;
+}
+
+/* ---------- loop ---------- */
+let last=performance.now();
+function frame(){
+  requestAnimationFrame(frame);
+  const now=performance.now(),dt=Math.min(.05,(now-last)/1000);last=now;
+  if(running){
+    slots.forEach(h=>updateHand(h,now));
+    objs.forEach(o=>{
+      if(o.held){const b=o.body,p=o.held.pp,v=new THREE.Vector3(p.x-b.position.x,p.y-b.position.y,p.z-b.position.z).multiplyScalar(20);
+        if(v.length()>9)v.setLength(9);b.velocity.set(v.x,v.y,v.z);b.angularVelocity.scale(.9,b.angularVelocity)}
+      if(b2out(o.body)){o.body.position.set(0,room.hh*.5,room.zM);o.body.velocity.set(0,0,0)}
+      const hov=slots.some(h=>h.vis&&h.hover===o);
+      o.mesh.material.emissiveIntensity=o.held?.7:(hov?.45:.12);
+    });
+    world.step(1/60,dt,4);
+    if(cal)stepCal(now);
+    chips();
+  }
+  objs.forEach(o=>{o.mesh.position.copy(o.body.position);o.mesh.quaternion.copy(o.body.quaternion)});
+  renderer.render(scene,camera);
+  frames++;if(now-lastFps>1000){$("fps").textContent=frames+" FPS";frames=0;lastFps=now}
+}
+function b2out(b){return b.position.y<room.floor-.6||Math.abs(b.position.x)>room.hw+.6||b.position.z<room.zB-.6||b.position.z>room.zF+.6}
+function chips(){
+  slots.forEach((h,i)=>{const c=$("h"+(i+1));c.className="chip"+(h.vis?" on":"")+(h.vis&&h.pinch?" pin":"");c.lastChild.textContent=h.vis?(h.pinch?" Рука "+(i+1)+": щипок":" Рука "+(i+1)):" Рука "+(i+1)});
+}
+async function infer(){
+  if(!running)return;
+  if(video.readyState>=2&&video.videoWidth){try{await hands.send({image:video})}catch(e){}}
+  requestAnimationFrame(infer);
+}
+
+/* ---------- calibration ---------- */
+function startCal(){
+  if(!running){toast("Сначала запустите камеру");return}
+  cal={end:performance.now()+3000,s:[]};$("cal").style.display="block";
+}
+function stepCal(now){
+  const left=Math.ceil((cal.end-now)/1000);$("calN").textContent=Math.max(left,0);
+  if(now>=cal.end){
+    $("cal").style.display="none";
+    if(cal.s.length>8){refPalm=cal.s.reduce((a,b)=>a+b,0)/cal.s.length;toast("Калибровка завершена")}
+    else toast("Руки не найдены. Повторите калибровку");
+    cal=null;
+  }
+}
+
+/* ---------- camera ---------- */
+async function startCamera(){
+  $("err").textContent="";
+  if(!window.isSecureContext||!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia){showErr("Камера работает только по HTTPS. Откройте страницу по адресу https://");return}
+  stopCamera();setCam("Запрос задней камеры…",false);
+  try{
+    stream=await navigator.mediaDevices.getUserMedia({audio:false,video:{facingMode:{exact:"environment"},width:{ideal:1280},height:{ideal:720}}});
+  }catch(e){
+    const n=e&&e.name;
+    if(n==="NotAllowedError"||n==="SecurityError")showErr("Доступ к камере запрещён. Разрешите камеру для этого сайта в настройках браузера и повторите.");
+    else if(n==="OverconstrainedError"||n==="NotFoundError"||n==="ConstraintNotSatisfiedError")showErr("Задняя камера недоступна на этом устройстве. Переключение на фронтальную камеру отключено.");
+    else if(n==="NotReadableError")showErr("Камера занята другим приложением. Закройте его и повторите.");
+    else showErr("Не удалось запустить заднюю камеру: "+(e&&e.message||n));
+    return;
+  }
+  const tr=stream.getVideoTracks()[0],st=tr.getSettings?tr.getSettings():{};
+  if(st.facingMode==="user"){stopCamera();showErr("Браузер выдал фронтальную камеру. Задняя камера недоступна.");return}
+  video.srcObject=stream;video.style.transform="none";
+  try{await video.play()}catch(e){showErr("Не удалось начать воспроизведение видео");return}
+  setCam("Задняя камера: "+(tr.label||"environment"),true);
+  $("camChip").title=JSON.stringify(st);
+  try{
+    if(!hands){
+      $("err").textContent="Загрузка модели распознавания рук…";
+      hands=new Hands({locateFile:f=>"https://cdn.jsdelivr.net/npm/@mediapipe/hands@0.4.1675469240/"+f});
+      hands.setOptions({maxNumHands:2,modelComplexity:QUAL[quality].mc,minDetectionConfidence:.6,minTrackingConfidence:.5,selfieMode:false});
+      hands.onResults(onResults);
+      await hands.initialize();
+    }
+  }catch(e){showErr("Не удалось загрузить модель рук (нужен интернет и HTTPS): "+(e&&e.message||e));return}
+  $("start").style.display="none";$("err").textContent="";
+  running=true;infer();
+  if(!startCamera.once){startCamera.once=1;toast("Покажите обе руки в кадре задней камеры")}
+}
+function stopCamera(){
+  running=false;
+  if(stream){stream.getTracks().forEach(t=>t.stop());stream=null}
+  video.srcObject=null;
+}
+function restartGame(){
+  slots.forEach(h=>{release(h,false);h.pinch=false;h.raw=null;h.init=false});
+  buildRoom();toast("Сцена перезапущена");
+}
+function fullscreen(){
+  const el=document.documentElement,f=el.requestFullscreen||el.webkitRequestFullscreen;
+  if(document.fullscreenElement||document.webkitFullscreenElement){(document.exitFullscreen||document.webkitExitFullscreen).call(document);return}
+  if(f){Promise.resolve(f.call(el)).catch(()=>toast("Полный экран недоступен"))}
+  else toast("На iPhone: «Поделиться» → «На экран Домой»");
+}
+
+/* ---------- UI ---------- */
+$("bGo").onclick=startCamera;
+$("bCal").onclick=startCal;
+$("bRst").onclick=restartGame;
+$("bFs").onclick=fullscreen;
+$("bSet").onclick=()=>$("sheet").style.display="flex";
+$("bClose").onclick=()=>$("sheet").style.display="none";
+$("qSel").onchange=e=>{quality=e.target.value;applyQuality()};
+$("skCb").onchange=e=>showSkel=e.target.checked;
+$("bCamRe").onclick=()=>{$("sheet").style.display="none";startCamera()};
+addEventListener("resize",()=>{camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight,false)});
+document.addEventListener("visibilitychange",()=>{if(document.hidden)running=false;else if(stream){running=true;infer()}});
+document.addEventListener("touchmove",e=>e.preventDefault(),{passive:false});
+try{initThree();requestAnimationFrame(frame)}catch(e){$("err").textContent="WebGL недоступен: "+e.message}
+</script>
+</body>
+</html>
