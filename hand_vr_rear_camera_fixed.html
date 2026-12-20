@@ -1,0 +1,142 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>HAND VR — Mobile</title>
+<style>
+*{box-sizing:border-box}html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#080d18;color:white;font-family:system-ui,Arial}
+#game{position:fixed;inset:0}canvas{display:block}
+#hud{position:fixed;inset:0;pointer-events:none}
+#top{position:absolute;top:12px;left:12px;right:12px;display:flex;justify-content:space-between;gap:8px;align-items:center}
+.pill{background:#101a2bd9;border:1px solid #53647d88;border-radius:14px;padding:9px 12px;font-size:12px;backdrop-filter:blur(8px)}
+#hint{position:absolute;bottom:18px;left:50%;transform:translateX(-50%);width:max-content;max-width:90%;text-align:center;background:#101a2bd9;border:1px solid #53647d88;border-radius:14px;padding:10px 14px;font-size:13px}
+#cross{position:absolute;left:50%;top:50%;width:9px;height:9px;border:1px solid #b9e8ff;border-radius:50%;transform:translate(-50%,-50%);opacity:.8}
+#start{position:fixed;inset:0;background:linear-gradient(145deg,#091322,#172c48);display:flex;align-items:center;justify-content:center;padding:24px;z-index:5}
+.panel{max-width:430px;width:100%;padding:25px;border-radius:24px;background:#101c2ddd;border:1px solid #60799866;box-shadow:0 20px 80px #0008}
+h1{margin:0 0 8px;font-size:30px;letter-spacing:1px}p{color:#c5d3e6;line-height:1.5;font-size:14px}
+button{border:0;border-radius:14px;background:#4cb8ff;color:#061322;font-weight:800;padding:14px 18px;font-size:16px;width:100%;margin-top:10px}
+small{display:block;color:#8fa5bf;font-size:11px;margin-top:12px;line-height:1.4}
+#cam{position:fixed;right:10px;bottom:72px;width:104px;height:138px;object-fit:cover;border-radius:12px;border:1px solid #ffffff55;opacity:.55;display:none}
+#status{color:#9ee6ff}
+</style>
+</head>
+<body>
+<div id="game"></div>
+<div id="hud">
+ <div id="top"><div class="pill">✋ HAND VR <span style="color:#69caff">MOBILE</span></div><div class="pill" id="status">Задняя камера выключена</div></div>
+ <div id="cross"></div>
+ <div id="hint">Смотри на виртуальные руки. Сведи большой и указательный пальцы, чтобы хватать предметы.</div>
+</div>
+<video id="cam" playsinline muted></video>
+<div id="start"><div class="panel">
+<h1>✋ HAND VR</h1>
+<p>Мини-демо VR на телефоне с управлением настоящими руками через фронтальную камеру.</p>
+<p>Разреши доступ к камере. Лучше держать телефон вертикально и показывать обе руки перед камерой.</p>
+<button id="go">ЗАПУСТИТЬ ИГРУ</button>
+<small>Камера используется для распознавания рук. Видео не записывается и не отправляется этим файлом. Нужен браузер с поддержкой камеры и интернет для загрузки библиотек.</small>
+</div></div>
+<script src="https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js"></script>
+
+<script>
+(() => {
+const root=document.getElementById('game'), video=document.getElementById('cam');
+const status=document.getElementById('status'), start=document.getElementById('start');
+let scene,camera,renderer,handMeshes=[],handLines=[],objects=[],held=null,handData=[];
+let lastPinch=false, cameraFeed=null, running=false;
+const mat=(color,roughness=.65)=>new THREE.MeshStandardMaterial({color,roughness});
+function init3D(){
+ scene=new THREE.Scene();scene.background=new THREE.Color(0x091321);scene.fog=new THREE.Fog(0x091321,8,22);
+ camera=new THREE.PerspectiveCamera(72,innerWidth/innerHeight,.1,100);camera.position.set(0,1.6,5.5);camera.lookAt(0,1.4,0);
+ renderer=new THREE.WebGLRenderer({antialias:true});renderer.setPixelRatio(Math.min(devicePixelRatio,1.7));renderer.setSize(innerWidth,innerHeight);renderer.shadowMap.enabled=true;root.appendChild(renderer.domElement);
+ scene.add(new THREE.HemisphereLight(0xa8dfff,0x172033,2));
+ const light=new THREE.DirectionalLight(0xffffff,2.4);light.position.set(-3,7,5);light.castShadow=true;scene.add(light);
+ const floor=new THREE.Mesh(new THREE.PlaneGeometry(30,30),mat(0x172638));floor.rotation.x=-Math.PI/2;floor.position.y=0;floor.receiveShadow=true;scene.add(floor);
+ const grid=new THREE.GridHelper(30,30,0x3a6680,0x29445a);grid.position.y=.012;scene.add(grid);
+ // Room panels
+ for(let i=-1;i<=1;i+=2){const wall=new THREE.Mesh(new THREE.BoxGeometry(.15,4,12),mat(0x1c3046));wall.position.set(i*5,2,-1);scene.add(wall);}
+ const back=new THREE.Mesh(new THREE.BoxGeometry(10,4,.15),mat(0x1c3046));back.position.set(0,2,-6);scene.add(back);
+ // Floating interactive objects
+ const specs=[
+  [0,1.35,-2,0x38bdf8,'cube'],[-1.45,1.1,-2.8,0xffb84d,'ball'],[1.5,1.55,-3.2,0x9b8cff,'ball'],[0,2.45,-3.5,0x62e6a5,'cube']
+ ];
+ specs.forEach(([x,y,z,c,type],i)=>{let mesh=new THREE.Mesh(type==='cube'?new THREE.BoxGeometry(.55,.55,.55):new THREE.SphereGeometry(.34,28,20),mat(c,.35));mesh.position.set(x,y,z);mesh.castShadow=true;mesh.userData.baseY=y;mesh.userData.phase=i*1.7;scene.add(mesh);objects.push(mesh);});
+ // Hand skeleton dots + connecting lines
+ for(let h=0;h<2;h++){
+  const group=new THREE.Group();scene.add(group);handMeshes.push(group);
+  const dots=[];for(let i=0;i<21;i++){const d=new THREE.Mesh(new THREE.SphereGeometry(i===0?.075:.045,10,8),new THREE.MeshStandardMaterial({color:h?0xffbd78:0x62d8ff,emissive:h?0x4b2108:0x063b58,emissiveIntensity:.6}));group.add(d);dots.push(d);}
+  handLines.push(dots);
+ }
+ window.addEventListener('resize',()=>{camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight);});
+}
+const edges=[[0,1],[1,2],[2,3],[3,4],[0,5],[5,6],[6,7],[7,8],[5,9],[9,10],[10,11],[11,12],[9,13],[13,14],[14,15],[15,16],[13,17],[17,18],[18,19],[19,20],[17,0]];
+function animate(t){
+ requestAnimationFrame(animate);if(!renderer)return;
+ objects.forEach((o,i)=>{if(o!==held)o.position.y=o.userData.baseY+Math.sin(t*.0015+o.userData.phase)*.07;o.rotation.y+=.004;});
+ handData.forEach((lm,h)=>{
+  const group=handMeshes[h];group.visible=true;
+  const pts=lm.map(p=>new THREE.Vector3((p.x-.5)*4.5,2.8-p.y*3.1,-1.2-p.z*1.2));
+  pts.forEach((p,i)=>group.children[i].position.copy(p));
+  edges.forEach(([a,b],i)=>{
+   // line segments recreated cheaply as thin cylinders
+   const key='edge'+i;
+   if(!group.userData[key]){const g=new THREE.CylinderGeometry(.012,.012,1,5);const m=new THREE.Mesh(g,new THREE.MeshStandardMaterial({color:h?0xffbd78:0x62d8ff,emissive:0x123344}));group.add(m);group.userData[key]=m;}
+   const line=group.userData[key],mid=pts[a].clone().add(pts[b]).multiplyScalar(.5),dir=pts[b].clone().sub(pts[a]);line.position.copy(mid);line.scale.set(1,dir.length(),1);line.quaternion.setFromUnitVectors(new THREE.Vector3(0,1,0),dir.normalize());
+  });
+ });
+ renderer.render(scene,camera);
+}
+function processHands(results){
+ handData=[];if(results.multiHandLandmarks){
+  results.multiHandLandmarks.forEach((lm,i)=>{handData.push(lm);});
+ }
+ handMeshes.forEach((g,i)=>g.visible=!!handData[i]);
+ if(handData.length){status.textContent='Руки найдены: '+handData.length;}
+ else status.textContent='Покажи руки задней камере';
+ // pinch on first detected hand
+ let pinched=false, tip=null;
+ if(handData[0]){
+  const lm=handData[0],a=lm[4],b=lm[8];const dist=Math.hypot(a.x-b.x,a.y-b.y);
+  pinched=dist<.065;tip=new THREE.Vector3((.5-b.x)*4.5,2.8-b.y*3.1,-1.2-b.z*1.2);
+ }
+ if(pinched&&!lastPinch&&tip){
+  let nearest=null,best=1.15;
+  objects.forEach(o=>{const d=o.position.distanceTo(tip);if(d<best){best=d;nearest=o;}});
+  if(nearest)held=nearest;
+ }
+ if(!pinched)held=null;
+ if(held&&tip)held.position.lerp(tip,.35);
+ lastPinch=pinched;
+}
+async function launch(){
+ document.getElementById('go').disabled=true;document.getElementById('go').textContent='ЗАПУСКАЕМ...';
+ try{
+  if(!navigator.mediaDevices?.getUserMedia)throw new Error('Браузер не поддерживает доступ к камере. Открой страницу через HTTPS.');
+  init3D();
+  const hands=new Hands({locateFile:(file)=>`https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}`});
+  hands.setOptions({maxNumHands:2,modelComplexity:1,minDetectionConfidence:.62,minTrackingConfidence:.58});
+  hands.onResults(processHands);
+  let stream;
+  try {
+   stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:{exact:'environment'},width:{ideal:640},height:{ideal:480}},audio:false});
+  } catch (rearError) {
+   stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'},width:{ideal:640},height:{ideal:480}},audio:false});
+  }
+  video.srcObject=stream;await video.play();video.style.display='block';
+  const track=stream.getVideoTracks()[0];
+  status.textContent='Камера: '+(track.getSettings().facingMode||'задняя');
+  running=true;
+  const sendFrame=async()=>{if(running && video.readyState>=2){try{await hands.send({image:video});}catch(e){}} if(running)requestAnimationFrame(sendFrame);};
+  requestAnimationFrame(sendFrame);
+  start.style.display='none';requestAnimationFrame(animate);
+ }catch(e){
+  alert('Не получилось запустить камеру: '+e.message+'\nОткрой HTML через HTTPS (например, GitHub Pages) и разреши доступ к камере.');
+  document.getElementById('go').disabled=false;document.getElementById('go').textContent='ПОПРОБОВАТЬ ЕЩЁ';
+ }
+}
+document.getElementById('go').addEventListener('click',launch);
+})();
+</script>
+</body>
+</html>
